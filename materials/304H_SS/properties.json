@@ -1,0 +1,28 @@
+{
+  "material": "304H",
+  "description": "Type 304H Stainless Steel",
+  "standard": "ASME BPVC Section III Division 5",
+
+  "equivalent_stress": {
+    "model": "HBB-I-4110",
+    "C": 0.24
+  },
+
+  "creep_stress_factors": {
+    "elastic": 0.9,
+    "elastic_perfectly_plastic": 0.9,
+    "inelastic": 0.67
+  },
+
+  "rupture_data": {
+    "file": "rupture_stress.csv",
+    "temperature_unit": "F",
+    "stress_unit": "ksi",
+    "time_unit": "hours"
+  },
+
+  "weld_data": {
+    "file": "weld_factors.csv",
+    "optional": true
+  }
+}

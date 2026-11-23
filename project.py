@@ -1,43 +1,61 @@
-# %%
-# from abaqus import *
-# from abaqusConstants import *
-import numpy as np
+"""Run the 304H stainless steel weld creep analysis from the command line."""
+
+import argparse
+import json
+from pathlib import Path
+
 import pandas as pd
 
-file = "CreepDataforNoram-Updated.xlsx"
-data = pd.read_excel(file)
-print(data.columns)
+from creep_functions import calculate_creep_damage, get_damage_limit_time, get_rupture_limits
 
-C = 0.24
-time = data["Time"].to_numpy()
-max_princ = data["MaxPrinc"].to_numpy()
-mid_princ = data["MidPrinc"].to_numpy()
-min_princ = data["MinPrinc"].to_numpy()
-princ = data[["MaxPrinc", "MidPrinc", "MinPrinc"]].to_numpy()
-vonmises = data["VM"].to_numpy()
-triax = data["TRIAX"].to_numpy()
-sigma_e = data["Sigma-e"].to_numpy()
 
-def get_equivalent_stress(princ, mises, triax, C):
-    Ss = np.linalg.norm(princ, axis=1)
-    return mises * np.exp(C*((3*triax*mises)/Ss - 1))
+PROJECT_DIR = Path(__file__).resolve().parent
+MATERIAL_DIR = PROJECT_DIR / "materials" / "304H_SS"
 
-# sigma_e_star = get_equivalent_stress(max_princ, mid_princ, min_princ, vonmises, C, triax)
-sigma_e_star = get_equivalent_stress(princ, vonmises, triax, C)
-error = sigma_e_star - sigma_e
 
-print("Maximum absolute error:", np.max(np.abs(error)))
-print("Mean absolute error:", np.mean(np.abs(error)))
+def main():
+    with (MATERIAL_DIR / "properties.json").open(encoding="utf-8") as material_file:
+        properties = json.load(material_file)
+    stress_factors = properties["creep_stress_factors"]
 
-print("All close:", np.allclose(
-    sigma_e_star,
-    sigma_e,
-    rtol=1e-5,
-    atol=1e-8
-))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "workbook", nargs="?", type=Path, default=PROJECT_DIR / "CreepDataforNoram-Updated.xlsx",
+        help="Excel stress history (defaults to the bundled workbook)",
+    )
+    parser.add_argument("--temperature-f", type=float, default=1166, help="Hold temperature in °F")
+    parser.add_argument(
+        "--analysis-method", choices=stress_factors, default="elastic_perfectly_plastic",
+        help="Analysis method used to select K′",
+    )
+    parser.add_argument("--output", type=Path, help="Write the per-sample damage table to this CSV")
+    args = parser.parse_args()
 
-df = pd.read_csv("materials/304H_rupture_stress.csv", index_col=0)
+    data = pd.read_excel(args.workbook)
+    rupture_stress = pd.read_csv(MATERIAL_DIR / properties["rupture_data"]["file"], index_col=0)
+    weld_factor = pd.read_csv(MATERIAL_DIR / "stress_rupture_factor_US.csv", index_col=0)
+    rupture_limits = get_rupture_limits(args.temperature_f, rupture_stress, weld_factor)
+    damage = calculate_creep_damage(
+        data,
+        rupture_limits["weld_rupture_ksi"],
+        C=properties["equivalent_stress"]["C"],
+        k_prime=stress_factors[args.analysis_method],
+    )
 
-temperatures = df.index.to_numpy(dtype=float)
-rupture_times = df.columns.to_numpy(dtype=float)
-rupture_stresses = df.to_numpy(dtype=float)
+    elapsed_h = damage["dt_h"].sum()
+    total_damage = damage["dt_over_Td"].sum()
+    print(f"Total creep damage over {elapsed_h:,.2f} hours: {total_damage:.6g}")
+
+    damage_limit = 1.0  # Creep-only limit (zero fatigue damage).
+    limit_time_h = get_damage_limit_time(damage, damage_limit)
+    if limit_time_h is None:
+        print(f"Creep damage does not reach {damage_limit:g} within the available history.")
+    else:
+        print(f"Creep damage reaches {damage_limit:g} at t ≈ {limit_time_h:,.2f} h.")
+
+    if args.output is not None:
+        damage.to_csv(args.output, index=False)
+
+
+if __name__ == "__main__":
+    main()

@@ -6,11 +6,30 @@ from pathlib import Path
 
 import pandas as pd
 
-from creep_functions import calculate_creep_damage, get_damage_limit_time, get_rupture_limits
-
+from creep_functions import (
+    calculate_creep_damage,
+    get_damage_limit_time,
+    get_rupture_limits,
+)
 
 PROJECT_DIR = Path(__file__).resolve().parent
 MATERIAL_DIR = PROJECT_DIR / "materials" / "304H_SS"
+
+def plot_creep_damage(time, damage, limit_time=None):
+    """Plot the creep damage history and optional limit time."""
+    import matplotlib.pyplot as plt
+
+    plt.figure()
+    plt.plot(time, damage, label="Creep Damage")
+    if limit_time is not None:
+        plt.axvline(limit_time, color="red", linestyle="--", label="Damage Limit Time")
+    plt.axhline(1.0, color="black", linestyle=":", label="Damage Limit")
+    plt.xlabel("Time (h)")
+    plt.ylabel("Creep Damage")
+    plt.title("Creep Damage History")
+    plt.legend()
+    plt.grid()
+    plt.savefig(PROJECT_DIR / "creep_damage_plot.png")
 
 
 def main():
@@ -55,6 +74,8 @@ def main():
 
     if args.output is not None:
         damage.to_csv(args.output, index=False)
+
+    plot_creep_damage(damage["time_h"], damage["cumulative_damage"], limit_time=limit_time_h)
 
 
 if __name__ == "__main__":

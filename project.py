@@ -77,6 +77,7 @@ def main():
 
     plot_creep_damage(damage["time_h"], damage["cumulative_damage"], limit_time=limit_time_h)
 
+    damage.to_csv(PROJECT_DIR / "damage_table.csv", index=False)
 
 if __name__ == "__main__":
     main()

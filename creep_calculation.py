@@ -95,7 +95,7 @@ cumulative_damage = np.cumsum(damage)
 
 # Determine the time at which the cumulative creep damage reaches the limit
 creep_limit_time_h = np.interp(CREEP_DAMAGE_LIMIT, cumulative_damage, time_h, left=np.nan, right=np.nan)
-print(f"Creep damage reaches {CREEP_DAMAGE_LIMIT} at t ≈ {creep_limit_time_h:,.2f} h ({creep_limit_time_h/24/465:,.2f} years).")
+print(f"Creep damage reaches {CREEP_DAMAGE_LIMIT} at t ≈ {creep_limit_time_h:,.2f} h ({creep_limit_time_h/24/365:,.2f} years).")
 
 
 #################################################################################################
@@ -104,6 +104,7 @@ print(f"Creep damage reaches {CREEP_DAMAGE_LIMIT} at t ≈ {creep_limit_time_h:,
 
 import matplotlib.pyplot as plt
 
+# Plot the creep damage history
 fig, ax = plt.subplots()
 ax.plot(time_h, cumulative_damage, label="Creep Damage")
 if not np.isnan(creep_limit_time_h):
@@ -116,3 +117,13 @@ ax.legend()
 ax.grid()
 fig.savefig("creep_damage_plot.png")
 fig.show()
+
+# Plot the equivalent stress history
+fig2, ax2 = plt.subplots()
+ax2.plot(time_h, sigma_eq/1000, label="Equivalent Stress (ksi)")
+ax2.set_xlabel("Time (h)")
+ax2.set_ylabel("Equivalent Stress (ksi)")
+ax2.set_title("Equivalent Stress History")
+# ax2.legend()
+ax2.grid()
+fig2.savefig("equivalent_stress_plot.png")

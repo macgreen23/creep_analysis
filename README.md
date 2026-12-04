@@ -20,8 +20,8 @@ Keep these files in the project directory.
 
 | File | Contents |
 | --- | --- |
-| `rupture_stress.csv` | Parent-material rupture stress in ksi. Rows are temperatures in °F, and columns are rupture durations in hours. |
-| `stress_rupture_factor.csv` | Dimensionless weld rupture factors using the same temperature and duration labels. The tables can cover different ranges. |
+| `rupture_stress.csv` | Parent-material rupture stress in ksi. Rows are temperatures in °F, and columns are rupture durations in hours. Values come from Table HBB-II-2300|
+| `stress_rupture_factor.csv` | Dimensionless weld rupture factors using the same temperature and duration labels. The tables can cover different ranges. Values comes from Table HBB-II-2400|
 | `CreepDataforNoram-Updated.xlsx` | Abaqus stress history. Set `DATA_FILE` to use a different `.xlsx` or `.csv` file. |
 
 The stress history must include `Time` in seconds, `MaxPrinc`, `MidPrinc`,

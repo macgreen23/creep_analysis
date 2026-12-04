@@ -24,19 +24,47 @@ def interpolate_at_temperature(temp_f, temperatures_f, table):
         raise ValueError(f"{temp_f} °F is outside the table range [{temperatures_f[0]}, {temperatures_f[-1]}] °F")
     return np.array([np.interp(temp_f, temperatures_f, column) for column in table.T])
 
-def get_creep_time(lookup_stress_ksi, stresses, times_h):
-    # np.interp requires ascending stress.
-    sorted_indices = np.argsort(stresses)
-    sorted_stresses = stresses[sorted_indices]
-    sorted_times = times_h[sorted_indices]
+def get_creep_time(
+    lookup_stress_ksi, log_rupture_stresses, log_rupture_times_h,
+    log_weld_times_h, weld_factors, rtol=1e-8, max_iterations=100,
+):
+    if not np.isfinite(lookup_stress_ksi) or lookup_stress_ksi <= 0:
+        raise ValueError(f"Lookup stress must be finite and positive, got {lookup_stress_ksi} ksi.")
 
-    # Check if the lookup stress is within the range of the rupture curve
-    if lookup_stress_ksi < sorted_stresses[0] or lookup_stress_ksi > sorted_stresses[-1]:
-        raise ValueError(f"Lookup stress {lookup_stress_ksi} ksi is outside the rupture curve range "
-                         f"({sorted_stresses[0]:.3g}–{sorted_stresses[-1]:.3g} ksi); no extrapolation.")
+    log_lookup_stress = np.log(lookup_stress_ksi)
+    weld_factor = 1.0
+    previous_log_duration = None
 
-    # Interpolate to find the corresponding time for the given stress
-    return np.exp(np.interp(np.log(lookup_stress_ksi), np.log(sorted_stresses), np.log(sorted_times)))
+    for _ in range(max_iterations):
+        # Dividing by the weld factor gives the corresponding parent-material stress.
+        log_parent_stress = log_lookup_stress - np.log(weld_factor)
+        # During iteration, allow endpoint values to seed the next update.
+        log_duration = np.interp(log_parent_stress, log_rupture_stresses, log_rupture_times_h)
+        new_weld_factor = np.interp(log_duration, log_weld_times_h, weld_factors)
+
+        if (
+            previous_log_duration is not None
+            and abs(log_duration - previous_log_duration) <= rtol
+            and abs(np.log(new_weld_factor / weld_factor)) <= rtol
+        ):
+            # Check bounds before accepting a result obtained with endpoint values.
+            if not (
+                log_rupture_stresses[0] - rtol <= log_parent_stress <= log_rupture_stresses[-1] + rtol
+                and log_weld_times_h[0] - rtol <= log_duration <= log_weld_times_h[-1] + rtol
+            ):
+                raise ValueError(
+                    f"Lookup stress {lookup_stress_ksi:.6g} ksi gives a solution outside "
+                    "the rupture stress or weld factor table range."
+                )
+            return np.exp(log_duration)
+
+        previous_log_duration = log_duration
+        weld_factor = new_weld_factor
+
+    raise RuntimeError(
+        f"Rupture time for lookup stress {lookup_stress_ksi:.6g} ksi did not "
+        f"converge after {max_iterations} iterations."
+    )
 
 #################################################################################################
 # Process the creep damage analysis
@@ -46,16 +74,25 @@ def get_creep_time(lookup_stress_ksi, stresses, times_h):
 rupture_stress = pd.read_csv("rupture_stress.csv", index_col=0)
 weld_factor = pd.read_csv("stress_rupture_factor.csv", index_col=0)
 
-# Multiply the rupture stress by the weld factor to get the weld rupture stress
-# Missing values in the combined table will be filled with NaN
-rupture_limits = rupture_stress * weld_factor
+# Interpolate the parent-material rupture stresses and weld factors separately.
+rupture_stress = rupture_stress.sort_index()
+weld_factor = weld_factor.sort_index()
+rupture_times_h = rupture_stress.columns.to_numpy(dtype=float)
+weld_times_h = weld_factor.columns.to_numpy(dtype=float)
+rupture_stresses = interpolate_at_temperature(
+    TEMP, rupture_stress.index.to_numpy(dtype=float), rupture_stress.to_numpy(dtype=float),
+)
+weld_factors = interpolate_at_temperature(
+    TEMP, weld_factor.index.to_numpy(dtype=float), weld_factor.to_numpy(dtype=float),
+)
 
-# Remove Nan rows
-rupture_limits.dropna(how="all", inplace=True)
-# Remove Nan columns
-rupture_limits.dropna(axis=1, how="all", inplace=True)
-# Sort the rupture limits DataFrame by the duration (column names) in ascending order
-rupture_limits = rupture_limits.sort_index(axis=1, key=lambda durations: durations.astype(float))
+# The inverse rupture curve uses ascending stress. The weld curve uses ascending duration.
+rupture_order = np.argsort(rupture_stresses)
+weld_order = np.argsort(weld_times_h)
+log_rupture_stresses = np.log(rupture_stresses[rupture_order])
+log_rupture_times_h = np.log(rupture_times_h[rupture_order])
+log_weld_times_h = np.log(weld_times_h[weld_order])
+weld_factors = weld_factors[weld_order]
 
 # Load the stress history data from the Abaqus output file
 if ".xlsx" in DATA_FILE:
@@ -75,14 +112,13 @@ sigma_eq = get_equivalent_stress(principal_stress, vonmises_stress, triax, C)
 # Apply the K' factor to the equivalent stress
 sigma_lookup = sigma_eq / (1000 * K_PRIME) # Convert to ksi
 
-# Get time from the rupture limits DataFrame column names
-rupture_times_h = rupture_limits.columns.to_numpy(dtype=float)
-
-# Interpolate the rupture limits to determine the rupture stresses at the given temperature
-rupture_limits_at_temp = interpolate_at_temperature(TEMP, rupture_limits.index.to_numpy(dtype=float), rupture_limits.to_numpy(dtype=float))
-
-# Calculate the creep times for each stress value in sigma_lookup using the rupture limits and times
-creep_times_h = np.array([get_creep_time(stress, rupture_limits_at_temp, rupture_times_h) for stress in sigma_lookup])
+# Solve for the rupture time at each lookup stress.
+creep_times_h = np.array([
+    get_creep_time(
+        stress, log_rupture_stresses, log_rupture_times_h, log_weld_times_h, weld_factors,
+    )
+    for stress in sigma_lookup
+])
 
 # Calculate the time intervals (dt) between each time step in hours
 dt_h = np.diff(time_h, prepend=0.0)
